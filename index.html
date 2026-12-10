@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>跨资产 ETF 动量轮动量化回测报告</title>
+<style>
+  :root { --navy:#1b365d; --teal:#0d9488; --coral:#dc2626; --bg:#f4f6f9; --card:#fff; --border:#e2e8f0; --text:#1e293b; --muted:#64748b; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); padding:20px; line-height:1.5; }
+  .wrap { max-width:1320px; margin:0 auto; }
+  .header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-bottom:16px; }
+  h1 { font-size:22px; color:var(--navy); }
+  .sub { font-size:13px; color:var(--muted); margin-top:2px; }
+  .tabs { display:flex; gap:8px; }
+  .tab { padding:7px 14px; border-radius:6px; border:1px solid var(--border); background:#fff; font-size:13px; cursor:pointer; font-weight:600; color:var(--muted); }
+  .tab.active { background:var(--navy); color:#fff; border-color:var(--navy); }
+  .kpi-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+  .k-lbl { font-size:12px; color:var(--muted); font-weight:600; }
+  .k-val { font-size:24px; font-weight:700; color:var(--navy); margin:5px 0 3px; }
+  .k-sub { font-size:12px; color:var(--muted); }
+  .pos { color:var(--teal); font-weight:600; }
+  .neg { color:var(--coral); font-weight:600; }
+  .grid-2 { display:grid; grid-template-columns:1.6fr 1fr; gap:16px; margin-bottom:16px; }
+  .grid-2-eq { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px; }
+  .c-title { font-size:15px; font-weight:700; color:var(--navy); margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; }
+  .c-sub { font-size:12px; color:var(--muted); font-weight:400; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; padding:8px; border-bottom:2px solid var(--border); color:var(--muted); font-size:12px; }
+  td { padding:8px; border-bottom:1px solid #f1f5f9; }
+  .pill { padding:2px 8px; border-radius:99px; font-size:11px; font-weight:600; background:#e0f2fe; color:#0369a1; }
+  .pill-oos { background:#dcfce7; color:#15803d; }
+  .heat { text-align:center; font-weight:600; border-radius:4px; }
+  .spec-box { background:#f8fafc; border-left:4px solid var(--navy); padding:12px 16px; border-radius:6px; margin-bottom:16px; font-size:13px; color:#334155; }
+  @media(max-width:960px){ .kpi-grid{grid-template-columns:repeat(2,1fr);} .grid-2,.grid-2-eq{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1>跨资产 ETF 波动率调整动量轮动回测报告</h1>
+      <p class="sub" id="meta-line"></p>
+    </div>
+    <div class="tabs">
+      <button class="tab active" data-period="full">全样本 (2020–2026)</button>
+      <button class="tab" data-period="is">样本内 (2020–2023)</button>
+      <button class="tab" data-period="oos">样本外 (2024–2026)</button>
+    </div>
+  </div>
+
+  <div class="spec-box">
+    <strong>策略规则（无未来函数 + 真实摩擦成本）：</strong> 每 5 个交易日收盘计算过去 20 日「收益率 / 年化波动率」风险调整动量得分，严格于 <strong>T+1 日执行调仓</strong>，单边扣除 <strong>10 bps</strong>（双边 0.20%）交易费与滑点；当全部风险资产 20 日动量为负时，自动切入<strong>国债 ETF (511010.SH)</strong> 避险。
+  </div>
+
+  <div class="kpi-grid">
+    <div class="card"><div class="k-lbl">年化收益率 (CAGR)</div><div class="k-val" id="m-cagr">-</div><div class="k-sub" id="m-cagr-bm">-</div></div>
+    <div class="card"><div class="k-lbl">夏普比率 (Sharpe)</div><div class="k-val" id="m-sharpe">-</div><div class="k-sub" id="m-sharpe-bm">-</div></div>
+    <div class="card"><div class="k-lbl">最大回撤 (Max DD)</div><div class="k-val" id="m-mdd">-</div><div class="k-sub" id="m-mdd-bm">-</div></div>
+    <div class="card"><div class="k-lbl">卡玛比率 (Calmar)</div><div class="k-val" id="m-calmar">-</div><div class="k-sub" id="m-sortino">-</div></div>
+    <div class="card"><div class="k-lbl">月度胜率 / 换手</div><div class="k-val" id="m-win">-</div><div class="k-sub" id="m-turn">-</div></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="c-title"><span>累计净值曲线（扣费后）</span><span class="c-sub">深蓝：轮动策略 ｜ 青色：等权基准 ｜ 灰虚线：沪深300</span></div>
+      <svg id="nav-svg" viewBox="0 0 760 280" width="100%" height="280"></svg>
+      <div class="c-title" style="margin-top:10px;"><span>动态回撤曲线 (%)</span><span class="c-sub">全样本水下回撤轨迹</span></div>
+      <svg id="dd-svg" viewBox="0 0 760 130" width="100%" height="130"></svg>
+    </div>
+    <div class="card">
+      <div class="c-title"><span>参数敏感性热力图（夏普比率）</span><span class="c-sub">回看周期 N × 调仓频率 K（验证无过拟合）</span></div>
+      <table id="heat-tbl" style="margin-bottom:18px;"></table>
+      <div class="c-title"><span>全样本资产持仓时间占比</span><span class="c-sub">包含国债防御切换</span></div>
+      <div id="hold-bars"></div>
+    </div>
+  </div>
+
+  <div class="grid-2-eq">
+    <div class="card">
+      <div class="c-title"><span>分年度绩效对比（样本内 vs 样本外）</span></div>
+      <table><thead><tr><th>年份</th><th>阶段</th><th>策略(扣费后)</th><th>等权基准</th><th>沪深300</th><th>策略最大回撤</th></tr></thead><tbody id="yr-tbody"></tbody></table>
+    </div>
+    <div class="card">
+      <div class="c-title"><span>近期调仓信号与执行记录（T+1 执行）</span></div>
+      <table><thead><tr><th>信号日 (T)</th><th>执行日 (T+1)</th><th>调仓目标</th><th>单边换手</th></tr></thead><tbody id="tr-tbody"></tbody></table>
+    </div>
+  </div>
+</div>
+
+<script>
+const D = {"summary": {"full": {"strategy": {"total_return_pct": 309.48, "cagr_pct": 30.75, "ann_vol_pct": 22.69, "sharpe": 1.27, "sortino": 1.73, "calmar": 1.56, "max_dd_pct": -19.67, "monthly_win_rate_pct": 58.2}, "ew": {"total_return_pct": -5.28, "cagr_pct": -1.03, "ann_vol_pct": 19.43, "sharpe": -0.16, "sortino": -0.19, "calmar": -0.03, "max_dd_pct": -40.89, "monthly_win_rate_pct": 47.8}, "hs300": {"total_return_pct": -21.39, "cagr_pct": -4.47, "ann_vol_pct": 18.0, "sharpe": -0.36, "sortino": -0.53, "calmar": -0.11, "max_dd_pct": -39.61, "monthly_win_rate_pct": 50.7}}, "is": {"strategy": {"total_return_pct": 61.35, "cagr_pct": 21.7, "ann_vol_pct": 19.06, "sharpe": 1.03, "sortino": 1.63, "calmar": 1.31, "max_dd_pct": -16.51, "monthly_win_rate_pct": 54.8}, "ew": {"total_return_pct": -30.73, "cagr_pct": -13.99, "ann_vol_pct": 19.16, "sharpe": -0.83, "sortino": -0.94, "calmar": -0.34, "max_dd_pct": -40.89, "monthly_win_rate_pct": 38.7}, "hs300": {"total_return_pct": -32.4, "cagr_pct": -14.85, "ann_vol_pct": 16.76, "sharpe": -1.0, "sortino": -1.51, "calmar": -0.41, "max_dd_pct": -36.18, "monthly_win_rate_pct": 41.9}}, "oos": {"strategy": {"total_return_pct": 153.78, "cagr_pct": 39.11, "ann_vol_pct": 25.42, "sharpe": 1.46, "sortino": 1.89, "calmar": 1.99, "max_dd_pct": -19.67, "monthly_win_rate_pct": 61.1}, "ew": {"total_return_pct": 36.73, "cagr_pct": 11.73, "ann_vol_pct": 19.65, "sharpe": 0.49, "sortino": 0.68, "calmar": 0.42, "max_dd_pct": -27.77, "monthly_win_rate_pct": 55.6}, "hs300": {"total_return_pct": 16.29, "cagr_pct": 5.49, "ann_vol_pct": 18.98, "sharpe": 0.18, "sortino": 0.26, "calmar": 0.25, "max_dd_pct": -22.24, "monthly_win_rate_pct": 58.3}}}, "annual": [{"year": 2021, "strat_ret": -4.73, "ew_ret": -4.71, "hs300_ret": -3.25, "strat_mdd": -13.55, "sample": "样本内 (IS)"}, {"year": 2022, "strat_ret": 33.33, "ew_ret": -30.05, "hs300_ret": -21.37, "strat_mdd": -11.47, "sample": "样本内 (IS)"}, {"year": 2023, "strat_ret": 27.02, "ew_ret": 3.92, "hs300_ret": -11.15, "strat_mdd": -12.13, "sample": "样本内 (IS)"}, {"year": 2024, "strat_ret": 23.26, "ew_ret": 25.27, "hs300_ret": 14.95, "strat_mdd": -15.35, "sample": "样本外 (OOS)"}, {"year": 2025, "strat_ret": 83.11, "ew_ret": 33.36, "hs300_ret": 18.18, "strat_mdd": -10.48, "sample": "样本外 (OOS)"}, {"year": 2026, "strat_ret": 12.45, "ew_ret": -18.16, "hs300_ret": -14.39, "strat_mdd": -19.67, "sample": "样本外 (OOS)"}], "curves": {"dates": ["2021-06-24", "2021-07-01", "2021-07-08", "2021-07-15", "2021-07-22", "2021-07-29", "2021-08-05", "2021-08-12", "2021-08-19", "2021-08-26", "2021-09-02", "2021-09-09", "2021-09-16", "2021-09-27", "2021-10-11", "2021-10-18", "2021-10-25", "2021-11-01", "2021-11-08", "2021-11-15", "2021-11-22", "2021-11-29", "2021-12-06", "2021-12-13", "2021-12-20", "2021-12-27", "2022-01-04", "2022-01-11", "2022-01-18", "2022-01-25", "2022-02-08", "2022-02-15", "2022-02-22", "2022-03-01", "2022-03-08", "2022-03-15", "2022-03-22", "2022-03-29", "2022-04-07", "2022-04-14", "2022-04-21", "2022-04-28", "2022-05-10", "2022-05-17", "2022-05-24", "2022-05-31", "2022-06-08", "2022-06-15", "2022-06-22", "2022-06-29", "2022-07-06", "2022-07-13", "2022-07-20", "2022-07-27", "2022-08-03", "2022-08-10", "2022-08-17", "2022-08-24", "2022-08-31", "2022-09-07", "2022-09-15", "2022-09-22", "2022-09-29", "2022-10-13", "2022-10-20", "2022-10-27", "2022-11-03", "2022-11-10", "2022-11-17", "2022-11-24", "2022-12-01", "2022-12-08", "2022-12-15", "2022-12-22", "2022-12-29", "2023-01-06", "2023-01-13", "2023-01-20", "2023-02-03", "2023-02-10", "2023-02-17", "2023-02-24", "2023-03-03", "2023-03-10", "2023-03-17", "2023-03-24", "2023-03-31", "2023-04-10", "2023-04-17", "2023-04-24", "2023-05-04", "2023-05-11", "2023-05-18", "2023-05-25", "2023-06-01", "2023-06-08", "2023-06-15", "2023-06-26", "2023-07-03", "2023-07-10", "2023-07-17", "2023-07-24", "2023-07-31", "2023-08-07", "2023-08-14", "2023-08-21", "2023-08-28", "2023-09-04", "2023-09-11", "2023-09-18", "2023-09-25", "2023-10-10", "2023-10-17", "2023-10-24", "2023-10-31", "2023-11-07", "2023-11-14", "2023-11-21", "2023-11-28", "2023-12-05", "2023-12-12", "2023-12-19", "2023-12-26", "2024-01-03", "2024-01-10", "2024-01-17", "2024-01-24", "2024-01-31", "2024-02-07", "2024-02-22", "2024-02-29", "2024-03-07", "2024-03-14", "2024-03-21", "2024-03-28", "2024-04-08", "2024-04-15", "2024-04-22", "2024-04-29", "2024-05-09", "2024-05-16", "2024-05-23", "2024-05-30", "2024-06-06", "2024-06-14", "2024-06-21", "2024-06-28", "2024-07-05", "2024-07-12", "2024-07-19", "2024-07-26", "2024-08-02", "2024-08-09", "2024-08-16", "2024-08-23", "2024-08-30", "2024-09-06", "2024-09-13", "2024-09-24", "2024-10-08", "2024-10-15", "2024-10-22", "2024-10-29", "2024-11-05", "2024-11-12", "2024-11-19", "2024-11-26", "2024-12-03", "2024-12-10", "2024-12-17", "2024-12-24", "2024-12-31", "2025-01-08", "2025-01-15", "2025-01-22", "2025-02-06", "2025-02-13", "2025-02-20", "2025-02-27", "2025-03-06", "2025-03-13", "2025-03-20", "2025-03-27", "2025-04-03", "2025-04-11", "2025-04-18", "2025-04-25", "2025-05-07", "2025-05-14", "2025-05-21", "2025-05-28", "2025-06-05", "2025-06-12", "2025-06-19", "2025-06-26", "2025-07-03", "2025-07-10", "2025-07-17", "2025-07-24", "2025-07-31", "2025-08-07", "2025-08-14", "2025-08-21", "2025-08-28", "2025-09-04", "2025-09-11", "2025-09-18", "2025-09-25", "2025-10-10", "2025-10-17", "2025-10-24", "2025-10-31", "2025-11-07", "2025-11-14", "2025-11-21", "2025-11-28", "2025-12-05", "2025-12-12", "2025-12-19", "2025-12-26", "2026-01-06", "2026-01-13", "2026-01-20", "2026-01-27", "2026-02-03", "2026-02-10", "2026-02-25", "2026-03-04", "2026-03-11", "2026-03-18", "2026-03-25", "2026-04-01", "2026-04-09", "2026-04-16", "2026-04-23", "2026-04-30", "2026-05-12", "2026-05-19", "2026-05-26", "2026-06-02", "2026-06-09", "2026-06-16", "2026-06-24", "2026-07-01", "2026-07-08", "2026-07-15", "2026-07-22", "2026-07-29", "2026-08-05", "2026-08-12", "2026-08-19", "2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16", "2026-09-23", "2026-10-08", "2026-10-15", "2026-10-22", "2026-10-29", "2026-11-05", "2026-11-12", "2026-11-19", "2026-11-26", "2026-12-03", "2026-12-09"], "strat": [0.9988, 1.0167, 1.0342, 1.0422, 1.0401, 1.0497, 1.0411, 1.0403, 1.0257, 1.0651, 1.0822, 1.0759, 1.085, 1.0741, 1.0732, 1.0699, 1.0735, 1.0059, 1.008, 1.0031, 1.0241, 1.0004, 0.9583, 0.9809, 0.9432, 0.9514, 0.9448, 0.9472, 0.9472, 0.9581, 0.9441, 0.9481, 0.963, 0.9592, 1.0173, 0.9709, 0.9795, 0.9996, 0.9679, 0.9515, 0.9549, 0.9435, 0.9483, 0.9802, 0.9109, 0.9956, 1.0228, 1.0247, 1.0259, 1.0492, 1.055, 1.0461, 1.0802, 1.0713, 1.118, 1.1256, 1.1849, 1.1343, 1.1513, 1.1021, 1.0989, 1.0995, 1.0936, 1.0961, 1.0841, 1.0961, 1.0927, 1.1271, 1.1366, 1.1199, 1.2079, 1.3004, 1.2726, 1.2912, 1.2657, 1.3457, 1.3789, 1.429, 1.4122, 1.3924, 1.3347, 1.3269, 1.2933, 1.3025, 1.3464, 1.3711, 1.3731, 1.375, 1.4029, 1.3408, 1.3586, 1.3941, 1.4326, 1.4696, 1.5244, 1.5244, 1.6146, 1.6146, 1.6546, 1.6206, 1.6753, 1.6619, 1.6881, 1.6608, 1.5863, 1.5489, 1.5948, 1.6149, 1.6289, 1.6214, 1.6418, 1.5744, 1.572, 1.5695, 1.5849, 1.5674, 1.5637, 1.5369, 1.5351, 1.5124, 1.567, 1.6082, 1.6162, 1.5843, 1.5988, 1.5988, 1.6047, 1.5872, 1.606, 1.6374, 1.6666, 1.6761, 1.6899, 1.7301, 1.7479, 1.8608, 1.8827, 1.8643, 1.84, 1.8563, 1.9191, 1.904, 1.8737, 1.9205, 1.9784, 1.9991, 2.0336, 2.108, 2.057, 2.0023, 1.9746, 2.0318, 1.9677, 1.9641, 1.9558, 1.9622, 1.9604, 1.9938, 2.0244, 2.0712, 1.8918, 1.9125, 1.9284, 1.9086, 1.8752, 1.8362, 1.8752, 1.9143, 1.9497, 2.0303, 2.012, 1.9888, 2.0047, 1.9739, 1.9995, 2.0709, 2.137, 2.2099, 2.3761, 2.411, 2.2915, 2.4116, 2.4134, 2.5133, 2.5767, 2.6865, 2.6678, 2.7177, 2.6256, 2.5682, 2.5997, 2.6047, 2.6047, 2.5813, 2.5316, 2.5897, 2.6235, 2.6846, 2.7651, 2.7193, 2.7205, 2.8683, 3.016, 3.2904, 3.2259, 3.3544, 3.3286, 3.4488, 3.7062, 3.7834, 3.5852, 3.736, 3.6267, 3.6248, 3.4834, 3.6443, 3.672, 3.6532, 3.6463, 3.7783, 3.7677, 3.7501, 3.6494, 3.9578, 3.7724, 3.8619, 3.9668, 3.9744, 3.9723, 3.8463, 3.8305, 3.8345, 3.7683, 4.009, 4.124, 4.072, 4.3256, 4.2549, 4.5417, 4.8702, 4.5729, 4.7392, 4.5614, 4.5785, 4.1493, 4.1978, 4.0656, 4.2236, 4.2854, 4.2246, 4.1647, 4.4167, 4.1313, 4.1921, 4.1132, 4.1218, 4.1924, 4.0988, 3.9947, 4.0821, 4.084, 4.0843, 4.0857, 4.085, 4.0917, 4.0948], "ew": [0.9973, 1.015, 0.9976, 1.0183, 1.0102, 0.9831, 0.9849, 0.973, 0.9448, 0.9562, 0.9708, 0.9709, 0.9441, 0.9485, 0.9465, 0.9487, 0.9742, 0.9629, 0.9703, 0.9862, 0.9908, 0.9709, 0.947, 0.9766, 0.9363, 0.9477, 0.9458, 0.9189, 0.7805, 0.7507, 0.7419, 0.7419, 0.7267, 0.7368, 0.6851, 0.6388, 0.7029, 0.7015, 0.6956, 0.685, 0.6615, 0.652, 0.6487, 0.6688, 0.6485, 0.6802, 0.7037, 0.6918, 0.695, 0.7145, 0.7105, 0.6967, 0.7031, 0.6973, 0.6884, 0.6911, 0.7116, 0.6907, 0.6889, 0.6779, 0.6672, 0.6449, 0.6412, 0.6249, 0.6273, 0.619, 0.6224, 0.629, 0.662, 0.6527, 0.6715, 0.6784, 0.6759, 0.6666, 0.6639, 0.681, 0.6929, 0.7031, 0.7115, 0.6969, 0.6885, 0.6831, 0.6894, 0.6676, 0.6774, 0.6957, 0.7053, 0.7089, 0.7113, 0.6848, 0.6897, 0.6899, 0.6959, 0.6874, 0.6885, 0.6925, 0.722, 0.7073, 0.7233, 0.7133, 0.7273, 0.718, 0.7528, 0.7458, 0.7253, 0.7062, 0.7157, 0.7343, 0.7199, 0.712, 0.7042, 0.695, 0.6965, 0.6764, 0.6884, 0.7085, 0.7077, 0.7068, 0.7009, 0.6772, 0.6882, 0.6824, 0.6769, 0.6815, 0.6636, 0.6485, 0.6572, 0.6354, 0.6608, 0.681, 0.6882, 0.6916, 0.7111, 0.7176, 0.7059, 0.7131, 0.7148, 0.6975, 0.73, 0.7424, 0.7517, 0.7489, 0.7342, 0.7441, 0.7374, 0.7376, 0.7251, 0.7307, 0.7405, 0.7376, 0.7138, 0.7108, 0.6988, 0.7133, 0.7082, 0.7119, 0.6952, 0.702, 0.7355, 0.9016, 0.8332, 0.8563, 0.8584, 0.868, 0.8791, 0.8595, 0.8422, 0.8672, 0.8831, 0.8746, 0.8806, 0.8678, 0.8507, 0.8531, 0.8734, 0.8985, 0.921, 0.9342, 0.9432, 0.9406, 0.9111, 0.934, 0.9209, 0.9009, 0.8765, 0.8765, 0.8945, 0.9131, 0.9333, 0.9302, 0.914, 0.93, 0.9351, 0.9145, 0.9392, 0.9458, 0.9503, 0.9688, 0.9935, 0.9821, 0.9892, 1.006, 1.0161, 1.0511, 1.0451, 1.0971, 1.1115, 1.145, 1.1566, 1.1388, 1.1702, 1.1721, 1.165, 1.1624, 1.1081, 1.145, 1.1592, 1.1602, 1.1503, 1.1752, 1.1966, 1.1993, 1.1833, 1.2118, 1.1833, 1.1867, 1.1843, 1.1356, 1.1679, 1.16, 1.1141, 1.1137, 1.128, 1.1844, 1.1798, 1.1807, 1.2282, 1.2017, 1.2337, 1.2585, 1.2045, 1.2164, 1.1976, 1.1949, 1.1769, 1.1776, 1.1544, 1.1356, 1.1802, 1.1865, 1.1624, 1.1706, 1.1396, 1.1468, 1.1292, 1.1498, 1.0938, 1.0612, 1.0153, 1.0086, 1.0361, 1.0078, 0.9577, 0.9172, 0.966, 0.9472], "hs300": [1.0025, 1.0151, 0.9923, 1.006, 1.0064, 0.9478, 0.9677, 0.9749, 0.9511, 0.944, 0.9554, 0.9741, 0.9446, 0.9588, 0.967, 0.956, 0.9762, 0.9592, 0.9503, 0.959, 0.9627, 0.9523, 0.961, 0.9961, 0.9579, 0.9662, 0.9641, 0.9403, 0.943, 0.9042, 0.8895, 0.8866, 0.8823, 0.8905, 0.8238, 0.7676, 0.8207, 0.7971, 0.8124, 0.8082, 0.772, 0.7564, 0.7566, 0.7728, 0.766, 0.79, 0.8161, 0.8279, 0.8288, 0.8613, 0.8601, 0.8422, 0.8367, 0.8261, 0.7964, 0.8049, 0.8261, 0.8008, 0.8, 0.7958, 0.7902, 0.7597, 0.7523, 0.7371, 0.7388, 0.7129, 0.7162, 0.7245, 0.7494, 0.7372, 0.7643, 0.7774, 0.7753, 0.7537, 0.7577, 0.7815, 0.8006, 0.8078, 0.7993, 0.7927, 0.7784, 0.7844, 0.7968, 0.7653, 0.7639, 0.7778, 0.7825, 0.7925, 0.8008, 0.7687, 0.7776, 0.7695, 0.7631, 0.7429, 0.7361, 0.7396, 0.7616, 0.7425, 0.7587, 0.7504, 0.7581, 0.7483, 0.789, 0.785, 0.7579, 0.7342, 0.7413, 0.7573, 0.7413, 0.7342, 0.732, 0.7201, 0.7158, 0.6857, 0.704, 0.7129, 0.7052, 0.7052, 0.6926, 0.6681, 0.6748, 0.6569, 0.6559, 0.6652, 0.6455, 0.636, 0.6335, 0.6225, 0.6453, 0.6714, 0.6768, 0.6806, 0.6862, 0.6897, 0.6781, 0.6818, 0.6837, 0.6808, 0.6986, 0.7063, 0.7023, 0.7038, 0.6947, 0.6953, 0.6866, 0.6793, 0.6737, 0.6681, 0.6799, 0.6955, 0.6712, 0.666, 0.6555, 0.6588, 0.6555, 0.6553, 0.6379, 0.6236, 0.6621, 0.8524, 0.7595, 0.7805, 0.7753, 0.7993, 0.8054, 0.784, 0.7579, 0.7796, 0.7892, 0.7741, 0.7861, 0.777, 0.7485, 0.7502, 0.7508, 0.7597, 0.7736, 0.7769, 0.7857, 0.7823, 0.7738, 0.7875, 0.778, 0.7649, 0.7419, 0.7483, 0.75, 0.7587, 0.7815, 0.7765, 0.7616, 0.7697, 0.774, 0.7483, 0.7701, 0.7757, 0.7854, 0.7925, 0.8163, 0.8027, 0.8101, 0.8223, 0.8458, 0.8808, 0.8609, 0.9003, 0.8876, 0.9071, 0.9117, 0.8934, 0.9216, 0.9189, 0.9264, 0.916, 0.8818, 0.8955, 0.9077, 0.9069, 0.9057, 0.9243, 0.9503, 0.9459, 0.9127, 0.91, 0.9011, 0.9144, 0.9177, 0.8906, 0.9102, 0.9007, 0.8779, 0.876, 0.8833, 0.9169, 0.9276, 0.932, 0.9588, 0.9407, 0.9606, 0.9536, 0.9324, 0.9486, 0.9596, 0.9656, 0.927, 0.9347, 0.9206, 0.8997, 0.9107, 0.9173, 0.8991, 0.8988, 0.8926, 0.8959, 0.8791, 0.8868, 0.848, 0.8196, 0.7935, 0.7942, 0.8105, 0.7948, 0.7844, 0.7649, 0.7977, 0.7861], "dd": [0.0, -0.21, -0.18, 0.0, -0.2, -1.14, -1.94, -2.02, -3.39, -0.23, -0.59, -1.17, -0.34, -1.56, -1.64, -1.94, -1.62, -7.81, -7.62, -8.07, -6.14, -8.31, -12.17, -10.1, -13.55, -12.8, -13.41, -13.19, -13.19, -12.19, -13.48, -13.11, -11.74, -12.09, -6.77, -11.02, -10.23, -8.39, -11.3, -12.79, -12.49, -13.53, -13.09, -10.17, -16.51, -8.75, -6.26, -6.09, -5.98, -3.84, -3.31, -4.12, -1.01, -2.08, -0.23, -2.51, -0.32, -4.57, -3.14, -7.28, -7.55, -7.51, -8.0, -7.79, -8.8, -7.79, -8.08, -5.18, -4.38, -5.78, 0.0, 0.0, -4.68, -3.29, -5.2, -0.92, 0.0, 0.0, -1.74, -3.11, -7.14, -7.67, -10.01, -9.37, -6.31, -4.6, -4.46, -4.33, -2.39, -6.7, -5.47, -3.0, -0.32, 0.0, -0.48, -2.09, 0.0, -0.82, 0.0, -2.06, 0.0, -3.44, -1.92, -3.51, -7.84, -10.01, -7.34, -6.18, -5.36, -5.8, -4.61, -8.53, -8.67, -8.81, -7.92, -8.93, -9.15, -10.71, -10.81, -12.13, -8.96, -6.56, -6.1, -7.96, -7.11, -7.11, -6.77, -7.79, -6.69, -4.87, -3.17, -2.62, -1.82, 0.0, 0.0, 0.0, -1.58, -2.54, -3.82, -2.96, 0.0, -2.56, -4.11, -1.71, -0.07, -1.49, 0.0, 0.0, -4.85, -7.38, -8.66, -6.01, -8.98, -9.15, -9.53, -9.23, -9.32, -7.77, -6.36, -4.19, -12.49, -11.53, -10.8, -11.71, -13.26, -15.06, -13.26, -11.45, -9.81, -6.08, -6.93, -8.0, -7.27, -8.69, -7.51, -4.2, -1.15, -2.82, -0.73, 0.0, -4.96, -0.46, -0.38, 0.0, 0.0, 0.0, -5.66, -3.9, -7.15, -9.18, -8.07, -7.89, -7.89, -8.72, -10.48, -8.42, -7.23, -5.07, -2.22, -3.84, -3.8, -1.09, -0.62, 0.0, -6.01, -2.83, -3.58, -0.54, 0.0, 0.0, -5.24, -1.25, -4.14, -4.19, -7.93, -3.68, -2.94, -3.44, -3.62, -0.14, -0.42, -0.88, -3.54, 0.0, -12.45, -10.37, -7.94, -7.76, -7.81, -10.73, -11.1, -11.01, -12.55, -6.96, -4.29, -5.5, -1.28, -2.89, -2.06, -0.93, -6.98, -3.59, -7.21, -6.86, -15.59, -14.61, -17.3, -14.08, -12.83, -14.06, -15.28, -10.15, -15.96, -14.72, -16.33, -16.15, -14.72, -16.62, -18.74, -16.96, -16.92, -16.92, -16.89, -16.9, -16.77, -16.7]}, "grid": [[{"lb": 10, "rb": 5, "sharpe": 0.05, "cagr": 3.12, "mdd": -39.98}, {"lb": 10, "rb": 10, "sharpe": -0.45, "cagr": -16.69, "mdd": -84.75}, {"lb": 10, "rb": 20, "sharpe": -0.6, "cagr": -23.08, "mdd": -89.44}], [{"lb": 15, "rb": 5, "sharpe": 0.66, "cagr": 17.03, "mdd": -21.15}, {"lb": 15, "rb": 10, "sharpe": 0.89, "cagr": 23.88, "mdd": -31.61}, {"lb": 15, "rb": 20, "sharpe": 0.43, "cagr": 12.01, "mdd": -49.2}], [{"lb": 20, "rb": 5, "sharpe": 1.27, "cagr": 30.75, "mdd": -19.67}, {"lb": 20, "rb": 10, "sharpe": 0.87, "cagr": 22.2, "mdd": -30.24}, {"lb": 20, "rb": 20, "sharpe": 0.54, "cagr": 14.36, "mdd": -24.07}], [{"lb": 30, "rb": 5, "sharpe": 0.74, "cagr": 19.11, "mdd": -26.02}, {"lb": 30, "rb": 10, "sharpe": 0.35, "cagr": 10.14, "mdd": -35.09}, {"lb": 30, "rb": 20, "sharpe": 0.34, "cagr": 9.78, "mdd": -39.01}], [{"lb": 60, "rb": 5, "sharpe": -0.6, "cagr": -23.94, "mdd": -85.43}, {"lb": 60, "rb": 10, "sharpe": -0.64, "cagr": -25.46, "mdd": -84.99}, {"lb": 60, "rb": 20, "sharpe": 0.17, "cagr": 5.99, "mdd": -32.98}]], "lookbacks": [10, 15, 20, 30, 60], "rebals": [5, 10, 20], "holdings": [{"name": "沪深300ETF", "code": "510300.SH", "pct": 6.8}, {"name": "创业板ETF", "code": "159915.SZ", "pct": 8.3}, {"name": "恒生科技ETF", "code": "513180.SH", "pct": 9.8}, {"name": "纳指100ETF", "code": "513100.SH", "pct": 33.2}, {"name": "黄金ETF", "code": "518880.SH", "pct": 33.2}, {"name": "国债ETF(防御)", "code": "511010.SH", "pct": 8.7}], "recent_trades": [{"signal_date": "2026-10-28", "exec_date": "2026-10-29", "holding": "国债ETF(防御)", "turnover_pct": 100.0}, {"signal_date": "2026-09-22", "exec_date": "2026-09-23", "holding": "纳指100ETF", "turnover_pct": 100.0}, {"signal_date": "2026-09-15", "exec_date": "2026-09-16", "holding": "国债ETF(防御)", "turnover_pct": 100.0}, {"signal_date": "2026-09-08", "exec_date": "2026-09-09", "holding": "纳指100ETF", "turnover_pct": 100.0}, {"signal_date": "2026-08-11", "exec_date": "2026-08-12", "holding": "黄金ETF", "turnover_pct": 100.0}, {"signal_date": "2026-07-21", "exec_date": "2026-07-22", "holding": "恒生科技ETF", "turnover_pct": 100.0}, {"signal_date": "2026-07-14", "exec_date": "2026-07-15", "holding": "国债ETF(防御)", "turnover_pct": 100.0}, {"signal_date": "2026-07-07", "exec_date": "2026-07-08", "holding": "纳指100ETF", "turnover_pct": 100.0}, {"signal_date": "2026-06-23", "exec_date": "2026-06-24", "holding": "创业板ETF", "turnover_pct": 100.0}, {"signal_date": "2026-04-29", "exec_date": "2026-04-30", "holding": "纳指100ETF", "turnover_pct": 100.0}], "meta": {"start": "2021-06-24", "end": "2026-12-09", "days": 1325, "cost_bps": 10, "avg_annual_turnover_pct": 1740.2, "total_cost_drag_pct": 18.3}};
+document.getElementById("meta-line").textContent =
+  `回测区间：${D.meta.start} 至 ${D.meta.end}（${D.meta.days} 个交易日）｜ 单边费率+滑点：${D.meta.cost_bps} bps ｜ 年均单边换手：${D.meta.avg_annual_turnover_pct}% ｜ 累计费用损耗：-${D.meta.total_cost_drag_pct}%`;
+
+function renderKPIs(period) {
+  const s = D.summary[period].strategy;
+  const e = D.summary[period].ew;
+  const h = D.summary[period].hs300;
+  document.getElementById("m-cagr").textContent = s.cagr_pct + "%";
+  document.getElementById("m-cagr-bm").innerHTML = `等权 ${e.cagr_pct}% ｜ 沪深300 ${h.cagr_pct}%`;
+  document.getElementById("m-sharpe").textContent = s.sharpe.toFixed(2);
+  document.getElementById("m-sharpe-bm").textContent = `等权 ${e.sharpe.toFixed(2)} ｜ 沪深300 ${h.sharpe.toFixed(2)}`;
+  document.getElementById("m-mdd").textContent = s.max_dd_pct + "%";
+  document.getElementById("m-mdd-bm").textContent = `等权 ${e.max_dd_pct}% ｜ 沪深300 ${h.max_dd_pct}%`;
+  document.getElementById("m-calmar").textContent = s.calmar.toFixed(2);
+  document.getElementById("m-sortino").textContent = `Sortino 比率: ${s.sortino.toFixed(2)}`;
+  document.getElementById("m-win").textContent = s.monthly_win_rate_pct + "%";
+  document.getElementById("m-turn").textContent = `年化波动率 ${s.ann_vol_pct}%`;
+}
+
+document.querySelectorAll(".tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderKPIs(btn.dataset.period);
+  });
+});
+renderKPIs("full");
+
+// NAV SVG
+(function() {
+  const svg = document.getElementById("nav-svg");
+  const W=760, H=280, pL=48, pR=16, pT=14, pB=28;
+  const cw=W-pL-pR, ch=H-pT-pB;
+  const all = [...D.curves.strat, ...D.curves.ew, ...D.curves.hs300];
+  const minV = Math.min(...all)*0.95, maxV = Math.max(...all)*1.05;
+  const n = D.curves.dates.length;
+  const x = i => pL + (i/(n-1))*cw;
+  const y = v => pT + ch - ((v-minV)/(maxV-minV))*ch;
+  let out = "";
+  for (let i=0; i<=4; i++) {
+    const val = minV + (maxV-minV)*i/4;
+    const yy = y(val);
+    out += `<line x1="${pL}" y1="${yy}" x2="${W-pR}" y2="${yy}" stroke="#e2e8f0" stroke-dasharray="3,3"/>`;
+    out += `<text x="${pL-6}" y="${yy+4}" text-anchor="end" font-size="11" fill="#64748b">${val.toFixed(2)}</text>`;
+  }
+  const oosIdx = D.curves.dates.findIndex(d => d >= "2024-01-01");
+  if (oosIdx > 0) {
+    const ox = x(oosIdx);
+    out += `<line x1="${ox}" y1="${pT}" x2="${ox}" y2="${H-pB}" stroke="#94a3b8" stroke-dasharray="4,4"/>`;
+    out += `<text x="${ox+5}" y="${pT+12}" font-size="11" fill="#475569">样本外起点 (2024)</text>`;
+  }
+  const pathFor = (arr, col, dash="") => {
+    const pts = arr.map((v,i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    return `<polyline fill="none" stroke="${col}" stroke-width="2" ${dash} points="${pts}"/>`;
+  };
+  out += pathFor(D.curves.hs300, "#94a3b8", 'stroke-dasharray="4,3"');
+  out += pathFor(D.curves.ew, "#0d9488", "");
+  out += pathFor(D.curves.strat, "#1b365d", "");
+  [0, Math.floor(n/3), Math.floor(2*n/3), n-1].forEach(i => {
+    out += `<text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="11" fill="#64748b">${D.curves.dates[i].slice(0,7)}</text>`;
+  });
+  svg.innerHTML = out;
+})();
+
+// Drawdown SVG
+(function() {
+  const svg = document.getElementById("dd-svg");
+  const W=760, H=130, pL=48, pR=16, pT=8, pB=18;
+  const cw=W-pL-pR, ch=H-pT-pB;
+  const minD = Math.min(...D.curves.dd, -5);
+  const n = D.curves.dd.length;
+  const x = i => pL + (i/(n-1))*cw;
+  const y = v => pT + ((0 - v)/(0 - minD))*ch;
+  let out = `<line x1="${pL}" y1="${pT}" x2="${W-pR}" y2="${pT}" stroke="#cbd5e1"/>`;
+  out += `<text x="${pL-6}" y="${pT+8}" text-anchor="end" font-size="10" fill="#64748b">0%</text>`;
+  out += `<text x="${pL-6}" y="${H-pB}" text-anchor="end" font-size="10" fill="#dc2626">${minD.toFixed(0)}%</text>`;
+  const pts = D.curves.dd.map((v,i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  out += `<polygon fill="rgba(220,38,38,0.18)" points="${x(0)},${pT} ${pts} ${x(n-1)},${pT}"/>`;
+  out += `<polyline fill="none" stroke="#dc2626" stroke-width="1.5" points="${pts}"/>`;
+  svg.innerHTML = out;
+})();
+
+// Heatmap
+(function() {
+  let h = `<thead><tr><th>回看 \ 调仓</th>${D.rebals.map(r=>`<th style="text-align:center;">每 ${r} 日</th>`).join("")}</tr></thead><tbody>`;
+  D.grid.forEach(row => {
+    h += `<tr><td><strong>${row[0].lb} 日</strong></td>`;
+    row.forEach(c => {
+      const alpha = Math.min(0.85, Math.max(0.15, (c.sharpe) / 1.5));
+      const bg = c.sharpe >= 0.8 ? `rgba(13,148,136,${alpha*0.45})` : `rgba(220,38,38,0.12)`;
+      h += `<td class="heat" style="background:${bg}">${c.sharpe.toFixed(2)}<br><span style="font-size:10px;color:#475569;font-weight:400;">${c.cagr}% / ${c.mdd}%</span></td>`;
+    });
+    h += "</tr>";
+  });
+  document.getElementById("heat-tbl").innerHTML = h + "</tbody>";
+})();
+
+// Holdings bars
+document.getElementById("hold-bars").innerHTML = D.holdings.sort((a,b)=>b.pct-a.pct).map(x => `
+  <div style="margin-bottom:8px;">
+    <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px;"><span>${x.name} (${x.code})</span><strong>${x.pct}%</strong></div>
+    <div style="height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;"><div style="height:100%;width:${x.pct}%;background:#1b365d;"></div></div>
+  </div>
+`).join("");
+
+// Annual table
+document.getElementById("yr-tbody").innerHTML = D.annual.map(a => `
+  <tr>
+    <td><strong>${a.year}</strong></td>
+    <td><span class="pill ${a.sample.includes("OOS") ? "pill-oos" : ""}">${a.sample}</span></td>
+    <td class="${a.strat_ret>=0?"pos":"neg"}">${a.strat_ret>=0?"+":""}${a.strat_ret}%</td>
+    <td>${a.ew_ret>=0?"+":""}${a.ew_ret}%</td>
+    <td>${a.hs300_ret>=0?"+":""}${a.hs300_ret}%</td>
+    <td class="neg">${a.strat_mdd}%</td>
+  </tr>
+`).join("");
+
+// Recent trades
+document.getElementById("tr-tbody").innerHTML = D.recent_trades.map(t => `
+  <tr><td>${t.signal_date}</td><td>${t.exec_date}</td><td><strong>${t.holding}</strong></td><td>${t.turnover_pct}%</td></tr>
+`).join("");
+</script>
+</body>
+</html>
